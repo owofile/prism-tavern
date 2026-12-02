@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>棱镜酒馆 Prism Tavern</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script>
+      (function () {
+        try {
+          var s = localStorage.getItem('prism.theme');
+          if (s !== 'light' && s !== 'dark') {
+            s = window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+          }
+          document.documentElement.setAttribute('data-theme', s);
+        } catch (e) {
+          document.documentElement.setAttribute('data-theme', 'dark');
+        }
+      })();
+    </script>
+    <script src="/status-bar.js" defer></script>
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <div class="backdrop" aria-hidden="true"></div>
+
+    <section id="join-screen" class="join-screen">
+      <form id="join-form" class="join-card" autocomplete="off">
+        <p class="eyebrow">多人分视角 AI 酒馆</p>
+        <h1>棱镜酒馆</h1>
+        <p class="join-sub">同一张桌子，不同的视线。你只能看到自己该看到的那部分。</p>
+
+        <label>
+          昵称
+          <input id="join-name" name="name" maxlength="24" placeholder="你的角色名" required />
+        </label>
+        <label>
+          房间
+          <input id="join-room" name="room" maxlength="64" value="r_tavern" required />
+        </label>
+        <label>
+          房间口令（可选）
+          <input id="join-token" name="token" maxlength="128" placeholder="房主设置的口令" />
+        </label>
+
+        <div class="room-lobby">
+          <div class="room-lobby-head">
+            <span class="room-lobby-title">酒馆大厅 <span class="block-note">点房间即可进入</span></span>
+            <button type="button" class="btn tiny ghost" id="room-refresh" title="刷新房间列表">刷新</button>
+          </div>
+          <div id="room-list" class="room-list">
+            <p class="room-list-empty">加载房间中…</p>
+          </div>
+        </div>
+
+        <div class="card-import">
+          <span class="card-import-label">角色卡（可选）</span>
+          <div id="card-drop" class="card-drop">
+            <p class="card-drop-hint">拖入或点击选择 PNG / JSON / CHARX / WEBP</p>
+            <button type="button" class="btn tiny" id="card-pick">选择文件</button>
+          </div>
+          <input
+            type="file"
+            id="card-file"
+            class="hidden"
+            accept=".png,.json,.charx,.webp,image/png,application/json"
+          />
+          <div id="card-preview" class="card-preview hidden">
+            <div class="card-preview-head">
+              <strong id="card-name">-</strong>
+              <span id="card-spec" class="pill">-</span>
+            </div>
+            <p id="card-desc" class="card-desc"></p>
+            <div class="card-preview-meta">
+              <span id="card-personality"></span>
+              <span id="card-worldbook"></span>
+            </div>
+            <button type="button" class="btn ghost" id="card-remove">移除角色卡</button>
+          </div>
+        </div>
+
+        <button class="btn primary" type="submit">进入酒馆</button>
+        <p id="join-error" class="join-error" role="alert"></p>
+        <p class="join-hint">首次进入会创建房间；分享房间号即可让其他玩家加入。</p>
+        <button type="button" class="btn ghost link-btn" id="theme-toggle-join">切换白天/黑夜模式</button>
+        <button type="button" class="btn ghost link-btn" id="llm-open-join">API 设置</button>
+      </form>
+    </section>
+
+    <main id="game" class="game hidden">
+      <header class="topbar">
+        <div class="brand">
+          <strong>棱镜酒馆</strong>
+          <span>Prism Tavern</span>
+        </div>
+        <div class="room-meta">
+          <span>房间 <b id="room-id">-</b></span>
+          <span id="mode-label" class="pill">自由模式</span>
+          <span id="turn-label" class="pill hidden">回合 1 · 等待开始</span>
+          <span id="phase-label" class="pill hidden">大厅</span>
+        </div>
+        <div class="badges">
+          <span id="conn-badge" class="badge">连接中</span>
+          <span id="busy-badge" class="badge hidden">正在裁决</span>
+          <span id="degraded-badge" class="badge warn hidden">规则裁决</span>
+          <select id="ai-mate-personality" class="tiny" aria-label="AI 队友人格" title="AI 队友人格">
+            <option value="aggressive">激进</option>
+            <option value="peaceful">平和</option>
+            <option value="cautious">谨慎</option>
+            <option value="curious">好奇</option>
+          </select>
+          <button type="button" class="btn tiny ghost" id="theme-toggle" title="切换白天/黑夜模式">白天</button>
+          <button type="button" class="btn tiny ghost" id="ai-mate-add">AI 队友</button>
+          <button type="button" class="btn tiny ghost" id="llm-open-top">API 设置</button>
+          <button type="button" class="btn tiny ghost" id="preset-open">叙事预设</button>
+          <button type="button" class="btn tiny ghost" id="info-open">面板</button>
+          <button type="button" class="btn tiny ghost danger" id="leave-room" title="清除会话并返回入场页（可换房间当房主）">离开</button>
+        </div>
+      </header>
+
+      <section id="lobby" class="lobby hidden">
+        <div class="lobby-card">
+          <div class="lobby-head">
+            <h2>准备大厅</h2>
+            <span id="lobby-phase" class="pill">大厅</span>
+          </div>
+
+          <section class="lobby-block">
+            <h3>世界观卡 <span class="block-note">房主生成/上传，所有人共享</span></h3>
+            <div id="worldview-status" class="lobby-note">尚未设置世界观卡</div>
+            <div id="worldbook-gen-row" class="hidden">
+              <textarea
+                id="worldbook-text"
+                rows="3"
+                maxlength="2000"
+                placeholder="描述你想要的世界，例如：一个边境小镇，镇外荒地每夜睁开裂隙吐出异世造物，酒馆地窖藏着一面会说话的棱镜…"
+              ></textarea>
+              <button type="button" class="btn tiny primary" id="worldbook-gen">AI 生成世界书</button>
+              <span id="worldbook-gen-state" class="block-note"></span>
+            </div>
+            <div id="worldview-upload-row" class="hidden">
+              <button type="button" class="btn tiny" id="worldview-upload">上传世界观卡</button>
+              <input
+                type="file"
+                id="worldview-file"
+                class="hidden"
+                accept=".png,.json,.charx,.webp,image/png,application/json"
+              />
+              <span class="block-note">PNG / JSON / CHARX / WEBP</span>
+            </div>
+            <div id="worldview-preset-row" class="hidden">
+              <select id="worldview-preset" class="tiny" aria-label="预设世界观"></select>
+              <button type="button" class="btn tiny" id="worldview-preset-apply">使用预设</button>
+              <span class="block-note">即点即用，免属性生成</span>
+            </div>
+            <div id="world-template-row" class="hidden">
+              <div class="wt-save">
+                <button type="button" class="btn tiny" id="world-save">保存当前世界</button>
+                <span class="block-note">存下世界书 / 地图 / NPC / 属性，下次直接用</span>
+              </div>
+              <div class="wt-load">
+                <select id="world-template-select" class="tiny" aria-label="已保存世界"></select>
+                <button type="button" class="btn tiny primary" id="world-apply">载入</button>
+                <button type="button" class="btn tiny ghost danger" id="world-delete">删除</button>
+              </div>
+              <span id="world-template-state" class="block-note"></span>
+            </div>
+            <div id="worldview-info" class="worldview-info hidden">
+              <strong id="worldview-name">-</strong>
+              <p id="worldview-scenario"></p>
+              <p id="worldview-goal" class="block-note"></p>
+              <p id="worldbook-status" class="block-note hidden"></p>
+              <button type="button" class="btn tiny ghost hidden" id="worldbook-view">查看世界书</button>
+            </div>
+          </section>
+
+          <section class="lobby-block">
+            <h3>属性模板 <span class="block-note">由世界观自动生成</span></h3>
+            <div id="attr-status" class="lobby-note">等待世界观卡</div>
+            <div id="attr-template" class="hidden">
+              <p id="attr-budget" class="lobby-note">购点预算：-</p>
+              <ul id="attr-list" class="attr-list"></ul>
+            </div>
+          </section>
+
+          <section class="lobby-block">
+            <h3>创建你的角色</h3>
+            <label class="field">
+              性格
+              <input id="role-personality" maxlength="200" placeholder="例如：谨慎多疑，习惯先观察再开口" />
+            </label>
+            <label class="field">
+              外貌
+              <input id="role-appearance" maxlength="200" placeholder="例如：黑袍，兜帽压得很低" />
+            </label>
+            <div id="role-attr-panel"></div>
+            <div id="role-status" class="lobby-note"></div>
+            <div id="role-own" class="role-own hidden"></div>
+            <button type="button" class="btn primary" id="role-save">保存角色</button>
+          </section>
+
+          <section class="lobby-block">
+            <h3>就绪状态</h3>
+            <ul id="lobby-members" class="lobby-members"></ul>
+          </section>
+
+          <section class="lobby-block">
+            <div id="phase-actions" class="phase-actions"></div>
+          </section>
+        </div>
+      </section>
+
+      <div id="layout" class="layout">
+        <aside class="panel left">
+          <section class="block">
+            <h2>在场角色</h2>
+            <ul id="entity-list" class="entity-list"></ul>
+          </section>
+          <section class="block">
+            <h2 class="map-h">
+              地图
+              <span id="region-name" class="block-note">-</span>
+              <button type="button" class="btn tiny ghost map-fs-btn" id="map-fullscreen" title="全屏查看地图">全屏</button>
+            </h2>
+            <canvas id="map" width="280" height="200" aria-label="区域地图"></canvas>
+          </section>
+        </aside>
+
+        <section class="panel stream-panel">
+          <h2>公共叙事 <span class="block-note">本区域可见</span></h2>
+          <div id="stream" class="stream" aria-live="polite"></div>
+        </section>
+
+        <aside class="panel right">
+          <h2>仅你可见 <span class="block-note">私密频道</span></h2>
+          <div id="private-stream" class="stream private" aria-live="polite"></div>
+        </aside>
+        <nav id="mobile-tabs" class="mobile-tabs" aria-label="面板切换">
+          <button type="button" class="mobile-tab" data-mtab="stream">叙事</button>
+          <button type="button" class="mobile-tab" data-mtab="left">角色·地图</button>
+          <button type="button" class="mobile-tab" data-mtab="right">私密</button>
+        </nav>
+      </div>
+
+      <footer id="composer" class="composer">
+        <form id="action-form" class="composer-form" autocomplete="off">
+          <select id="action-kind" name="kind" aria-label="动作类型">
+            <option value="speak">说话</option>
+            <option value="use">行动</option>
+            <option value="attack">攻击</option>
+            <option value="observe">观察</option>
+            <option value="custom">自定义</option>
+            <option value="move">移动</option>
+          </select>
+          <select id="action-target" name="target" aria-label="目标">
+            <option value="">无目标</option>
+          </select>
+          <input
+            id="action-intent"
+            name="intent"
+            maxlength="500"
+            placeholder="描述你要做的事，例如：我压低声音问酒保，刚才那伙人往哪去了"
+            required
+          />
+          <button class="btn primary" type="submit">提交</button>
+        </form>
+        <div class="statusline">
+          <span id="you-line">未连接</span>
+          <span id="llm-line">模型状态未知</span>
+        </div>
+      </footer>
+    </main>
+
+    <div id="toast" class="toast hidden" role="status"></div>
+
+    <!-- 信息面板：角色属性（含他人）/ 人脉图 / 故事摘要 -->
+    <div id="info-modal" class="modal hidden">
+      <div class="modal-card modal-wide">
+        <div class="modal-head">
+          <h2>角色面板 <span id="info-sub" class="block-note"></span></h2>
+          <button type="button" class="btn tiny" id="info-close" aria-label="关闭">×</button>
+        </div>
+        <div class="modal-body">
+          <div class="info-tabs" role="tablist">
+            <button type="button" class="info-tab active" data-info-tab="roles">角色属性</button>
+            <button type="button" class="info-tab" data-info-tab="relations">人脉</button>
+            <button type="button" class="info-tab" data-info-tab="story">故事</button>
+          </div>
+          <div id="info-roles" class="info-panel"></div>
+          <div id="info-relations" class="info-panel hidden"></div>
+          <div id="info-story" class="info-panel hidden"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 世界书查看/编辑面板（房主含 GM 私藏） -->
+    <div id="worldbook-modal" class="modal hidden">
+      <div class="modal-card modal-wide">
+        <div class="modal-head">
+          <h2>世界书 <span id="worldbook-count" class="block-note"></span></h2>
+          <button type="button" class="btn tiny" id="worldbook-close" aria-label="关闭">×</button>
+        </div>
+        <div class="modal-body">
+          <div class="lobby-block">
+            <h3>主线钩子</h3>
+            <textarea id="worldbook-storyline" rows="2" maxlength="500" placeholder="（无）"></textarea>
+          </div>
+          <div class="lobby-block">
+            <h3>条目 <span class="block-note">房主可见 GM 私藏（secret）</span></h3>
+            <ul id="worldbook-list" class="worldbook-list"></ul>
+          </div>
+          <div class="modal-actions">
+            <span id="worldbook-save-status" class="lobby-note"></span>
+            <button type="button" class="btn ghost hidden" id="worldbook-add">添加条目</button>
+            <button type="button" class="btn primary hidden" id="worldbook-save">保存世界书</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 关键词图片灯箱（DOC-16）：点击叙事里的关键词看立绘/图鉴 -->
+    <div id="art-modal" class="modal hidden">
+      <div class="modal-card art-card">
+        <div class="modal-head">
+          <h2 id="art-title">图片</h2>
+          <button type="button" class="btn tiny" id="art-close" aria-label="关闭">×</button>
+        </div>
+        <div class="modal-body art-body">
+          <img id="art-img" alt="关键词立绘" />
+          <p id="art-note" class="lobby-note"></p>
+        </div>
+      </div>
+    </div>
+
+    <!-- 叙事预设管理面板（主 API 提示词预设，由使用者自行编写） -->
+    <div id="preset-modal" class="modal hidden">
+      <div class="modal-card modal-wide">
+        <div class="modal-head">
+          <h2>叙事预设 <span class="block-note">主 API 的提示词预设，全员可改</span></h2>
+          <button type="button" class="btn tiny" id="preset-close" aria-label="关闭">×</button>
+        </div>
+        <div class="modal-body">
+          <p class="lobby-note">
+            预设注入主 API（仲裁/叙事）的 system 提示，让故事更自由、沉浸。项目不内置任何预设，可在下方自行新增、编辑、删除；改动实时生效。
+          </p>
+          <ul id="preset-list" class="preset-list"></ul>
+          <div class="preset-add">
+            <input id="preset-new-id" maxlength="64" placeholder="预设 ID（字母/数字/_/-）" />
+            <input id="preset-new-name" maxlength="64" placeholder="名称" />
+            <textarea id="preset-new-content" rows="3" maxlength="20000" placeholder="提示词内容"></textarea>
+            <button type="button" class="btn tiny" id="preset-add">新增预设</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- LLM 配置管理面板 -->
+    <div id="llm-modal" class="modal hidden">
+      <div class="modal-card">
+        <div class="modal-head">
+          <h2>API 设置</h2>
+          <button type="button" class="btn tiny" id="llm-close" aria-label="关闭">×</button>
+        </div>
+        <div class="modal-body">
+          <div id="llm-role-tabs" class="llm-role-tabs"></div>
+          <label class="field">
+            预设
+            <select id="llm-preset"></select>
+          </label>
+          <label class="field">
+            Base URL
+            <input id="llm-baseurl" placeholder="https://api.example.com/v1" autocomplete="off" />
+          </label>
+          <label class="field">
+            API Key
+            <input id="llm-apikey" type="password" placeholder="sk-..." autocomplete="off" />
+          </label>
+          <label class="field">
+            模型
+            <input id="llm-model" placeholder="model-id" autocomplete="off" />
+          </label>
+          <div id="llm-status" class="lobby-note"></div>
+          <div class="modal-actions">
+            <button type="button" class="btn" id="llm-test">测试连接</button>
+            <button type="button" class="btn primary" id="llm-save">保存并激活</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>

@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>GM 观测台 · 棱镜酒馆</title>
+    <link rel="stylesheet" href="/style.css" />
+    <style>
+      body { font-size: 13px; }
+      .obs { max-width: 1100px; margin: 0 auto; padding: 14px; }
+      .obs-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+      .obs-bar input, .obs-bar select { padding: 7px 9px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; color: var(--text); font: inherit; }
+      .obs-bar .grow { flex: 1 1 120px; min-width: 90px; }
+      .obs-stats { display: flex; flex-wrap: wrap; gap: 10px; color: var(--muted); font-size: 12px; margin-bottom: 12px; }
+      .obs-stats b { color: var(--text); font-weight: 600; }
+      .obs-list { display: flex; flex-direction: column; gap: 8px; }
+      .obs-card { border: 1px solid var(--line); border-radius: 10px; background: var(--bg-soft); padding: 9px 11px; }
+      .obs-card.err { border-color: var(--danger); background: rgba(212, 112, 112, 0.08); }
+      .obs-card.warn { border-color: var(--accent); background: var(--accent-soft); }
+      .obs-list.only-prob .obs-card:not([data-problem]) { display: none; }
+      .obs-problem { font-size: 11px; padding: 1px 8px; border-radius: 999px; font-weight: 600; }
+      .obs-problem.err { color: #fff; background: var(--danger); }
+      .obs-problem.warn { color: var(--text); background: var(--accent); }
+      .obs-alert { padding: 9px 12px; margin-bottom: 10px; border-radius: 9px; font-size: 13px; font-weight: 500; }
+      .obs-alert.has-err { background: rgba(212, 112, 112, 0.14); border: 1px solid var(--danger); color: var(--danger); }
+      .obs-alert.has-warn { background: var(--accent-soft); border: 1px solid var(--accent); color: var(--accent); }
+      .obs-prob-toggle { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text); cursor: pointer; }
+      .obs-card.new { animation: obsin 1.2s ease; }
+      @keyframes obsin { from { background: var(--accent-soft); } }
+      .obs-head { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: baseline; }
+      .obs-tag { font-size: 11px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+      .obs-tag.kind-llm { color: var(--private); border-color: var(--private); }
+      .obs-tag.kind-action { color: var(--ok); border-color: var(--ok); }
+      .obs-tag.kind-verdict { color: var(--accent); border-color: var(--accent); }
+      .obs-tag.kind-phase { color: var(--muted); }
+      .obs-meta { color: var(--faint); font-size: 11px; }
+      .obs-toggle { margin-left: auto; background: none; border: 1px solid var(--line); color: var(--muted); border-radius: 6px; font-size: 11px; padding: 2px 8px; cursor: pointer; }
+      .obs-body { display: none; margin-top: 8px; }
+      .obs-card.open .obs-body { display: block; }
+      .obs-pre { white-space: pre-wrap; word-break: break-word; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px; max-height: 360px; overflow: auto; font-size: 12px; line-height: 1.6; }
+      .obs-pre h4 { margin: 6px 0 4px; color: var(--muted); font-size: 11px; letter-spacing: .08em; }
+      .obs-empty { color: var(--faint); padding: 30px; text-align: center; }
+      .obs-login { max-width: 420px; margin: 12vh auto; padding: 24px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+      .obs-login input { width: 100%; padding: 9px; margin-top: 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; color: var(--text); font: inherit; }
+      .obs-login .btn { width: 100%; margin-top: 12px; }
+      @media (max-width: 760px) { .obs-bar { gap: 6px; } .obs-bar .grow { flex-basis: 100%; } }
+    </style>
+  </head>
+  <body>
+    <section id="login" class="obs-login hidden">
+      <h2 style="margin:0">GM 观测台</h2>
+      <p class="obs-meta">需要 OBSERVATORY_TOKEN（服务端配置）。输入后记住在本机。</p>
+      <input id="token" type="password" placeholder="观测令牌" />
+      <button class="btn primary" id="go">进入</button>
+    </section>
+
+    <main id="app" class="obs hidden">
+      <div class="obs-bar">
+        <strong>棱镜酒馆 · 观测台</strong>
+        <select id="room" class="grow"><option value="">全部房间</option></select>
+        <select id="kind"><option value="">全部类型</option><option value="llm">LLM 调用</option><option value="action">行动</option><option value="verdict">裁决</option><option value="phase">阶段</option></select>
+        <label class="obs-prob-toggle"><input type="checkbox" id="only-prob" /> 只看异常</label>
+        <button class="btn tiny ghost" id="pause">暂停</button>
+        <button class="btn tiny ghost" id="clear">清屏</button>
+        <button class="btn tiny ghost" id="logout">退出</button>
+        <span id="status" class="obs-meta">…</span>
+      </div>
+      <div id="alert" class="obs-alert hidden"></div>
+      <div id="stats" class="obs-stats"></div>
+      <div id="list" class="obs-list"></div>
+      <p id="empty" class="obs-empty">暂无数据。开一局游戏即可在此看到 AI 的输入/输出/思考/耗时与全流程。</p>
+    </main>
+
+    <script>
+      (function () {
+        var $ = function (id) { return document.getElementById(id); };
+        var tk = '';
+        try { tk = localStorage.getItem('prism.observatory.token') || ''; } catch (e) {}
+        var after = 0, paused = false, rooms = [], seenRooms = {};
+        var poll = null;
+
+        function authed() { return !!tk; }
+        function showLogin() { $('login').classList.remove('hidden'); $('app').classList.add('hidden'); $('token').value = tk; }
+        function showApp() { $('login').classList.add('hidden'); $('app').classList.remove('hidden'); }
+
+        function fmtTime(ts) { var d = new Date(ts); return d.toLocaleTimeString('zh-CN', { hour12: false }); }
+
+        function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+
+        // 异常检测：模型失败/超时、规则降级、生成失败——让观测台主动揪问题，而非埋没在流水里
+        function detectProblem(entry) {
+          if (entry.ok === false) {
+            var msg = String(entry.error || '');
+            if (/timeout|abort/i.test(msg)) return { level: 'err', tag: '超时', detail: msg };
+            if (/http-(4|5)\d\d/i.test(msg)) return { level: 'err', tag: '模型报错', detail: msg };
+            return { level: 'err', tag: '失败', detail: msg };
+          }
+          if (entry.kind === 'verdict' && entry.mode === 'rules-only') return { level: 'warn', tag: '规则降级', detail: '本回合模型未出有效裁决，叙事用模板' };
+          if (entry.kind === 'llm' && entry.model && entry.ms > 30000 && entry.ok) return { level: 'warn', tag: '慢响应', detail: entry.ms + 'ms' };
+          if (entry.source === 'default') return { level: 'warn', tag: '属性降级', detail: 'AI 生成属性失败，回退默认模板' };
+          return null;
+        }
+
+        function cardHtml(entry) {
+          var c = el('div', 'obs-card');
+          c.dataset.id = entry.id;
+          var problem = detectProblem(entry);
+          if (problem) { c.classList.add(problem.level === 'err' ? 'err' : 'warn'); c.dataset.problem = '1'; }
+          var head = el('div', 'obs-head');
+          head.appendChild(el('span', 'obs-tag kind-' + (entry.kind || ''), entry.kind || ''));
+          var label = entry.purpose || entry.role || entry.phase || '';
+          if (entry.role) label += ' · ' + entry.role;
+          head.appendChild(el('strong', null, label || (entry.roomId || '')));
+          if (problem) head.appendChild(el('span', 'obs-problem ' + problem.level, problem.tag));
+          if (entry.api) head.appendChild(el('span', 'obs-meta', '@' + entry.api));
+          if (entry.model) head.appendChild(el('span', 'obs-meta', entry.model));
+          if (entry.ms != null) head.appendChild(el('span', 'obs-meta', entry.ms + 'ms'));
+          if (entry.usage && entry.usage.total_tokens != null) head.appendChild(el('span', 'obs-meta', 'tok ' + entry.usage.total_tokens));
+          if (entry.roomId) head.appendChild(el('span', 'obs-meta', '#' + entry.roomId));
+          head.appendChild(el('span', 'obs-meta', fmtTime(entry.ts)));
+          var tog = el('button', 'obs-toggle', '展开');
+          tog.addEventListener('click', function () { c.classList.toggle('open'); tog.textContent = c.classList.contains('open') ? '收起' : '展开'; });
+          head.appendChild(tog);
+          c.appendChild(head);
+          var body = el('div', 'obs-body');
+          if (problem) body.append(el('h4', null, '⚠ 问题：' + problem.tag), el('div', 'obs-pre', problem.detail || ''));
+          if (entry.error) { var eh = el('h4', null, '错误'); var ep = el('div', 'obs-pre', entry.error); body.append(eh, ep); }
+          if (entry.intent) body.append(el('h4', null, '意图'), el('div', 'obs-pre', entry.intent));
+          if (entry.narration) body.append(el('h4', null, '叙事/结果'), el('div', 'obs-pre', entry.narration));
+          if (entry.reasoning) body.append(el('h4', null, '思考链 reasoning'), el('div', 'obs-pre', entry.reasoning));
+          if (entry.out) body.append(el('h4', null, '模型输出'), el('div', 'obs-pre', entry.out));
+          if (Array.isArray(entry.in)) {
+            var ih = el('h4', null, '输入 prompt');
+            var ip = el('div', 'obs-pre');
+            entry.in.forEach(function (m) { ip.appendChild(el('div', null, '[' + m.role + '] ' + (m.content || ''))); });
+            body.append(ih, ip);
+          }
+          c.appendChild(body);
+          return c;
+        }
+
+        function mergeRooms(list) {
+          var sel = $('room'); var cur = sel.value;
+          sel.innerHTML = '<option value="">全部房间</option>';
+          (list || []).forEach(function (r) { if (!seenRooms[r]) { seenRooms[r] = 1; } });
+          Object.keys(seenRooms).sort().forEach(function (r) { var o = document.createElement('option'); o.value = r; o.textContent = '#' + r; sel.appendChild(o); });
+          sel.value = cur;
+        }
+
+        function loadStats(data) {
+          var s = data.stats || {};
+          $('stats').innerHTML = '';
+          $('stats').append(
+            el('span', null, '共 '), el('b', null, String(s.total || 0)), el('span', null, ' 条 · LLM '), el('b', null, String(s.llmCalls || 0)),
+            el('span', null, ' · 错误 '), el('b', null, String(s.errors || 0)), el('span', null, ' · 均耗时 '), el('b', null, (s.avgMs || 0) + 'ms'),
+          );
+        }
+
+        // 按当前列表统计异常卡片，顶部红/橙告警横幅实时提示"检测到的问题"
+        function updateAlert() {
+          var cards = $('list').querySelectorAll('.obs-card[data-problem]');
+          var errs = 0, warns = 0;
+          var latest = null;
+          cards.forEach(function (c) {
+            if (c.classList.contains('err')) errs += 1; else warns += 1;
+            if (!latest || Number(c.dataset.id) > Number(latest.dataset.id)) latest = c;
+          });
+          var alert = $('alert');
+          if (!cards.length) { alert.classList.add('hidden'); alert.textContent = ''; return; }
+          alert.classList.remove('hidden');
+          var label = latest ? latest.querySelector('strong')?.textContent || '' : '';
+          alert.className = 'obs-alert ' + (errs ? 'has-err' : 'has-warn');
+          alert.textContent = '⚠ 检测到 ' + (errs ? errs + ' 个错误' : '') + (errs && warns ? ' · ' : '') + (warns ? warns + ' 个降级/慢响应' : '') + '（最近：' + label + '），可勾选「只看异常」排查';
+        }
+
+        async function fetchOnce(incremental) {
+          var u = new URL('/api/ai-calls', location.origin);
+          u.searchParams.set('token', tk);
+          u.searchParams.set('after', incremental ? after : 0);
+          u.searchParams.set('limit', incremental ? 200 : 150);
+          if ($('room').value) u.searchParams.set('roomId', $('room').value);
+          if ($('kind').value) u.searchParams.set('kind', $('kind').value);
+          var res;
+          try { res = await fetch(u); } catch (e) { $('status').textContent = '网络错误'; return; }
+          if (res.status === 403) { $('status').textContent = '令牌无效或观测台未启用'; localStorage.removeItem('prism.observatory.token'); tk = ''; showLogin(); return; }
+          if (!res.ok) { $('status').textContent = 'HTTP ' + res.status; return; }
+          var data = await res.json();
+          after = data.nextId || after;
+          mergeRooms(data.rooms);
+          loadStats(data);
+          var list = $('list');
+          var entries = data.entries || [];
+          if (!incremental) list.innerHTML = '';
+          // 升序 -> 顶部放最新：按 id 倒序 prepend
+          entries.slice().reverse().forEach(function (e) { list.insertBefore(cardHtml(e), list.firstChild); });
+          // 限制 DOM 条目数
+          while (list.children.length > 400) list.removeChild(list.lastChild);
+          $('empty').style.display = list.children.length ? 'none' : 'block';
+          updateAlert();
+          $('status').textContent = (paused ? '已暂停 · ' : '') + fmtTime(Date.now());
+        }
+
+        function tick() { if (!paused && authed()) fetchOnce(true); }
+
+        function start() {
+          showApp();
+          after = 0; $('list').innerHTML = ''; seenRooms = {};
+          fetchOnce(false);
+          if (poll) clearInterval(poll);
+          poll = setInterval(tick, 2000);
+        }
+
+        $('go').addEventListener('click', function () {
+          tk = $('token').value.trim();
+          if (!tk) { $('status').textContent = '请输入令牌'; return; }
+          try { localStorage.setItem('prism.observatory.token', tk); } catch (e) {}
+          start();
+        });
+        $('token').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('go').click(); });
+        $('room').addEventListener('change', function () { after = 0; fetchOnce(false); });
+        $('kind').addEventListener('change', function () { after = 0; fetchOnce(false); });
+        $('only-prob').addEventListener('change', function () { $('list').classList.toggle('only-prob', $('only-prob').checked); updateAlert(); });
+        $('pause').addEventListener('click', function () { paused = !paused; $('pause').textContent = paused ? '继续' : '暂停'; });
+        $('clear').addEventListener('click', function () { $('list').innerHTML = ''; after = 0; fetchOnce(false); });
+        $('logout').addEventListener('click', function () { try { localStorage.removeItem('prism.observatory.token'); } catch (e) {} tk = ''; if (poll) clearInterval(poll); showLogin(); });
+
+        if (authed()) start(); else showLogin();
+      })();
+    </script>
+  </body>
+</html>
